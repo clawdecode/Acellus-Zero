@@ -10,6 +10,7 @@
   let lastQuestionKey = null;
   let isSolving = false;
   let answeredQuestions = new Set();
+  let solveId = 0;
 
   const cleanText = (html) => {
     if (!html) return "";
@@ -337,7 +338,14 @@
   };
 
   const solve = async (isRecheck = false) => {
-    if (isSolving) return;
+    if (isSolving && !isRecheck) {
+      // Detect question transition while a solve is in flight — invalidates the stale Groq call
+      const tp = findActiveProblem();
+      if (lastQuestionKey !== null && (!tp || tp.key !== lastQuestionKey)) {
+        clearHighlight(); lastQuestionKey = null; solveId++; isSolving = false;
+      }
+      return;
+    }
     const prob = findActiveProblem();
 
     if (!prob) {
@@ -359,6 +367,7 @@
     }
 
     isSolving = true;
+    const myId = ++solveId;
 
     try {
       // 1. Deterministic Logic: Math evaluation matching a choice
@@ -409,6 +418,9 @@
       let data = null;
       try { data = await res.json(); } catch(err) {}
 
+      // Discard if the question changed while we were waiting
+      if (solveId !== myId) return;
+
       if (isRateLimitedResponse(res.status, data)) {
         window.__acellusRateLimitedUntil = Date.now() + 25000;
         showRateLimitBanner("API RATE LIMITED (Groq 429)");
@@ -434,14 +446,16 @@
       console.warn("[Acellus-Zero] MC Solve error:", e);
       setTimeout(() => { if (lastQuestionKey === prob.key) lastQuestionKey = null; }, 3000);
     } finally {
-      isSolving = false;
+      if (solveId === myId) isSolving = false;
     }
   };
 
-  // Lock answer when user clicks any option button
+  // Lock answer when user clicks any option button, and immediately
+  // invalidate any in-flight Groq call so it can't land on the next question.
   document.addEventListener("click", (e) => {
     if (e.target.closest("button[data-answer]") && lastQuestionKey) {
       answeredQuestions.add(lastQuestionKey);
+      solveId++;
     }
   }, true);
 
@@ -455,6 +469,7 @@
       btn.style.pointerEvents = "none";
     }
 
+    solveId++; // invalidate any in-flight Groq call before resetting lock
     clearHighlight();
     lastQuestionKey = null;
     answeredQuestions.clear();
