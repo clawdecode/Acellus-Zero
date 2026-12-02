@@ -9,6 +9,7 @@ Thumbs.db
 .env
 config.json
 *.key
+tools/strip_key.py
 
 # built JS bundles — may contain embedded API keys
 patches/**/assets/index-clean.js
